@@ -90,6 +90,7 @@ class BleManager {
   LinkSession? _usbSession;
   UsbSerialDevice? _usbDevice;
   UsbSerialDevice? _lastUsbDevice;
+  bool _linkHandshook = false;
   LinkCharacteristic? _engineControl;
   LinkCharacteristic? _detectionEvents;
   LinkCharacteristic? _deviceStatus;
@@ -189,6 +190,8 @@ class BleManager {
   Stream<WdLogFrame> get wdLogFrames => _wdLogFrames.stream;
   final _nodeFilterFrames = StreamController<NodeFilterFrame>.broadcast();
   Stream<NodeFilterFrame> get nodeFilterFrames => _nodeFilterFrames.stream;
+  final _nodeGpsFrames = StreamController<List<MeshNodeGps>>.broadcast();
+  Stream<List<MeshNodeGps>> get nodeGpsFrames => _nodeGpsFrames.stream;
   final _deviceModels = StreamController<({String mac, String model})>.broadcast();
   Stream<({String mac, String model})> get deviceModels => _deviceModels.stream;
 
@@ -918,6 +921,7 @@ class BleManager {
   }
 
   bool get isUsbLinked => _usbSession?.isOpen ?? false;
+  bool get lastLinkHandshook => _linkHandshook;
   UsbSerialDevice? get usbDevice => _usbDevice;
   UsbSerialDevice? get lastUsbDevice => _lastUsbDevice;
 
@@ -982,6 +986,7 @@ class BleManager {
     required UsbSerialDevice? usb,
     required String sessionId,
   }) async {
+    _linkHandshook = false;
     if (_device != null || _usbSession != null) {
       DebugLog.log('USB: dropping current link before USB connect');
       await disconnectQuiet();
@@ -1011,6 +1016,7 @@ class BleManager {
     _currentState = NodeConnectionState.negotiating;
     _connectionState.add(NodeConnectionState.negotiating);
     await session.open();
+    _linkHandshook = true;
     if (_stops != stops) {
       DebugLog.log('USB: stop requested during link setup — aborting');
       return;
@@ -1492,6 +1498,9 @@ class BleManager {
           } else if (data[0] == BleProtocol.sysOpNodeFilters) {
             final frame = BleProtocol.decodeNodeFilterFrame(data);
             if (frame != null) _nodeFilterFrames.add(frame);
+          } else if (data[0] == BleProtocol.sysOpNodeGps) {
+            final fixes = BleProtocol.decodeNodeGpsFrame(data);
+            if (fixes != null) _nodeGpsFrames.add(fixes);
           } else if (data[0] == BleProtocol.sysOpDeviceModel) {
             final m = BleProtocol.decodeDeviceModel(data);
             if (m != null) {
@@ -1782,14 +1791,6 @@ class BleManager {
       ssid: ssid,
       ip: connected ? ip : '',
       rssi: connected ? rssi : 0,
-    );
-  }
-
-  Future<void> setWifiStaEnabled(bool enabled) async {
-    if (_wifiConfig == null) return;
-    await _wifiConfig!.write(
-      Uint8List.fromList([0xF1, enabled ? 1 : 0]),
-      withoutResponse: false,
     );
   }
 
@@ -2475,6 +2476,7 @@ class BleManager {
     _wifiOtaStream.close();
     _wdLogFrames.close();
     _nodeFilterFrames.close();
+    _nodeGpsFrames.close();
     _deviceModels.close();
     _fleetOtaStream.close();
     _meshFwStream.close();

@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:oui_spy/core/app_state.dart';
+import 'package:oui_spy/core/ble/ble_manager.dart';
+import 'package:oui_spy/core/ble/ble_protocol.dart';
 import 'package:oui_spy/core/classify/device_registry.dart';
 import 'package:oui_spy/core/db/app_database.dart' hide Detection;
 import 'package:oui_spy/core/models/detection.dart';
@@ -20,6 +22,7 @@ import 'package:oui_spy/core/triangulation.dart';
 import 'package:oui_spy/core/triangulation_state.dart';
 import 'package:oui_spy/core/wardrive_state.dart';
 import 'package:oui_spy/features/wardrive/wardrive_screen.dart';
+import 'package:oui_spy/smoke_hook.dart';
 import 'package:oui_spy/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -136,6 +139,36 @@ void main() {
     await tester.pump();
     expect(find.text(app.labelForNode('AAAA')), findsNothing);
     expect(find.byKey(const Key('tri-fix-02:00:00:00:00:09')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a node GPS fix from the manager shows on the map and fills in unplaced nodes for triangulation',
+      (tester) async {
+    final container = await _pump(tester);
+    container.read(bleManagerProvider).injectSystemNotify([
+      BleProtocol.sysOpNodeGps, 0, 1,
+      ...smokeNodeGpsEntry('DDDD', 10.0006, 20.0006, altM: 12, accDm: 40, sats: 9),
+      ...smokeNodeGpsEntry('AAAA', 10.0001, 20.0001, altM: 12, accDm: 40, sats: 9),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('node-gps-DDDD')), findsOneWidget);
+    expect(find.byKey(const Key('node-gps-AAAA')), findsOneWidget);
+    final app = container.read(appStateProvider);
+    final merged = triNodePositions(container.read(nodePositionsProvider), app);
+    expect(merged['DDDD'], const LatLng(10.0006, 20.0006));
+    expect(merged['AAAA'], _nodes['AAAA']);
+    expect(merged.length, 4);
+
+    await tester.tap(find.byKey(const Key('node-gps-DDDD')));
+    await tester.pumpAndSettle();
+    expect(find.text('10.000600, 20.000600'), findsOneWidget);
+    expect(find.textContaining('9 satellites'), findsOneWidget);
+
+    await container.read(triSettingsProvider.notifier).setEnabled(false);
+    await tester.pump();
+    expect(find.byKey(const Key('node-gps-DDDD')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

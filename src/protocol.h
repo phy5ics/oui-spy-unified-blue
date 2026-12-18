@@ -23,7 +23,8 @@ extern volatile uint32_t g_engRawSeen;
 #define MESH_KEY_LEN         32
 #define MESH_NONCE_LEN       12
 #define MESH_TAG_LEN         16
-#define MESH_NODE_ID_LEN     5
+#include "mesh_id.h"
+#include "mesh_gps.h"
 
 // Hardware pins (XIAO ESP32-S3 defaults; per-board override via -DPIN_*)
 #ifndef PIN_BUZZER
@@ -44,10 +45,10 @@ extern volatile uint32_t g_engRawSeen;
 
 // Firmware version
 #ifndef FW_VERSION
-#define FW_VERSION     "0.7.0"
+#define FW_VERSION     "0.7.1"
 #endif
 #ifndef FW_VERSION_NUM
-#define FW_VERSION_NUM 0x000700
+#define FW_VERSION_NUM 0x000701
 #endif
 
 #ifndef OUISPY_BOARD
@@ -333,16 +334,7 @@ typedef struct __attribute__((packed)) {
 static_assert(sizeof(DetectionEvent) == 163, "DetectionEvent size is part of queue/spool/mesh layout");
 #endif
 
-typedef struct __attribute__((packed)) {
-    double   latitude;
-    double   longitude;
-    float    altitude;
-    float    speed;
-    float    heading;
-    float    accuracy;
-    uint8_t  satellite_count;
-    int64_t  timestamp_ms;
-} GpsData;
+#include "gps_data.h"
 
 typedef struct {
     uint8_t  command;       // 0x01=enable, 0x00=disable, 0x10=config_update, 0x1A=wifi_band
@@ -579,7 +571,12 @@ enum MeshPacketType : uint8_t {
     MESH_PKT_ENGINE_EXT      = 0x1B,
     MESH_PKT_CHAN_SET        = 0x1C,
     MESH_PKT_CHAN_ACK        = 0x1D,
+    MESH_PKT_NODE_GPS        = 0x1E,
 };
+
+#ifdef __cplusplus
+static_assert(MESH_PKT_NODE_GPS == MESH_GPS_PKT_TYPE, "mesh_gps.h packet type");
+#endif
 
 typedef struct __attribute__((packed)) {
     uint8_t  pkt_type;              // MESH_PKT_ENGINE_EXT (node -> manager, sent after each heartbeat; older firmware ignores it)
@@ -628,6 +625,8 @@ typedef struct __attribute__((packed)) {
 #define MESH_FILTERREPORT_MAX  100
 #define SYS_OP_NODE_FILTERS    0x16  // manager -> phone notify: [0x16][id:2][op seq][page][pages][records]
 #define SYS_OP_DEVICE_MODEL    0x17  // board -> phone notify: [0x17][mac:6][len][model], Device Information model number
+#define SYS_OP_NODE_GPS        0x18
+static_assert(SYS_OP_NODE_GPS == MESH_GPS_FRAME_OP, "mesh_gps.h frame op");
 
 typedef struct __attribute__((packed)) {
     uint8_t  pkt_type;              // MESH_PKT_FILTER_OP (manager -> nodes)
@@ -682,21 +681,6 @@ typedef struct __attribute__((packed)) {
 #define MESH_NBR_ENTRY 3
 #define MESH_RSSI_UNKNOWN ((int8_t)-128)
 
-static inline bool meshIdToBytes(const char* id, uint8_t out[2]) {
-    for (int i = 0; i < 2; i++) {
-        int v = 0;
-        for (int j = 0; j < 2; j++) {
-            char c = id[i * 2 + j];
-            int d = (c >= '0' && c <= '9') ? c - '0'
-                  : (c >= 'A' && c <= 'F') ? c - 'A' + 10
-                  : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
-            if (d < 0) return false;
-            v = (v << 4) | d;
-        }
-        out[i] = (uint8_t)v;
-    }
-    return true;
-}
 
 typedef struct __attribute__((packed)) {
     uint8_t  pkt_type;              // MESH_PKT_NODE_STATUS (node -> manager, answers NODE_CTL_STATUS)

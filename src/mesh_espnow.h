@@ -125,6 +125,9 @@ struct MeshNodeDetail {
 };
 size_t meshGetNodeDetails(MeshNodeDetail* out, size_t maxOut, uint32_t ttl_ms);
 
+static_assert(MESH_GPS_SLOTS == MESH_LIVE_NODES_MAX, "one GPS slot per live node");
+size_t meshGetNodeGps(MeshNodeGps* out, size_t maxOut, uint32_t ttl_ms);
+
 struct MeshFilterAck {
     char    id[MESH_NODE_ID_LEN];
     uint8_t status;

@@ -7,9 +7,13 @@
 #include "wifi_ota_handler.h"
 #include "mesh_espnow.h"
 #include <Arduino.h>
-#include "esp_bt.h"
-#ifdef OUISPY_NIMBLE2
 #include <WiFi.h>
+#include "esp_bt.h"
+
+static bool g_wifiStartedOutsideArduino = false;
+void wifiNoteStartedOutsideArduino(void) { g_wifiStartedOutsideArduino = true; }
+
+#ifdef OUISPY_NIMBLE2
 #include <esp_event.h>
 #include <esp_netif.h>
 #include <nvs_flash.h>
@@ -60,6 +64,7 @@ void c5WifiUp(void) {
     }
     wifiSnifferApplyPs();
     g_c5WifiUp = true;
+    wifiNoteStartedOutsideArduino();
     Serial.printf("[COEX] C5 WiFi up dma=%u init=0x%x\n", (unsigned)dma, (int)irc);
 }
 static void __attribute__((unused)) c5WifiDown(void) {
@@ -211,6 +216,23 @@ void wifiCoexUnregister(WifiRxParser parser) {
 
 bool wifiCoexActive(void) {
     return g_count > 0;
+}
+
+bool wifiStaModeOn(void) {
+    bool restarted = false;
+    if (g_wifiStartedOutsideArduino && WiFi.getMode() == WIFI_MODE_NULL) {
+        esp_err_t rc = esp_wifi_stop();
+        Serial.printf("[COEX] WiFi stopped for Arduino STA rc=0x%x\n", (int)rc);
+        restarted = true;
+    }
+    bool ok = WiFi.mode(WIFI_STA);
+    if (!ok) Serial.println("[WIFI] STA mode failed");
+    if (restarted && g_count > 0 && !g_sniffPaused) {
+        wifiCoexApplyFilter();
+        esp_wifi_set_promiscuous_rx_cb(wifiCoexDispatch);
+        esp_wifi_set_promiscuous(true);
+    }
+    return ok;
 }
 
 void wifiCoexPause(void) {

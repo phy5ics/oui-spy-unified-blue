@@ -2435,6 +2435,7 @@ class SystemControlCallbacks : public NimBLECharacteristicCallbacks {
                               err == ESP_OK ? "OK" : esp_err_to_name(err));
                 uint8_t ack = (err == ESP_OK) ? 0x00 : 0x01;
                 notifyChr(chr, &ack, 1);
+                wifiOtaReportStoredResult();
                 break;
             }
 
@@ -2446,15 +2447,19 @@ class SystemControlCallbacks : public NimBLECharacteristicCallbacks {
                 if (val.length() < 4) return;
                 std::string url(val.data() + 3, val.length() - 3);
                 Serial.printf("[SYS] WiFi OTA: %s\n", url.c_str());
-#ifdef OUISPY_ROLE_MANAGER
+#if defined(OUISPY_ROLE_MANAGER) || CONFIG_IDF_TARGET_ESP32C5
                 if (wifiOtaSetPending(url.c_str())) {
-                    Serial.println("[SYS] Manager: reboot into WiFi OTA mode (heap-constrained)");
+                    Serial.println("[SYS] Reboot into WiFi OTA mode (TLS needs the heap BLE and mesh hold)");
                     delay(300);
                     esp_restart();
                 }
 #else
                 Serial.println("[SYS] Node: in-place WiFi OTA, BLE stays up for progress");
-                wifiOtaDispatch(url.c_str());
+                if (!wifiOtaDispatch(url.c_str()) && wifiOtaSetPending(url.c_str())) {
+                    Serial.println("[SYS] In-place OTA could not start, reboot into WiFi OTA mode");
+                    delay(300);
+                    esp_restart();
+                }
 #endif
                 break;
             }
@@ -2569,9 +2574,8 @@ class WifiConfigCallbacks : public NimBLECharacteristicCallbacks {
 
         if (data[0] == 0xF1) {
             if (val.length() < 2) return;
-            bool en = data[1] != 0;
-            wifiStaSetEnabled(en);
-            if (en) wifiStaConnectAsync();
+            if (data[1] != 0) Serial.println("[WIFI] STA joins only during a WiFi update; enable ignored");
+            wifiStaSetEnabled(false);
             return;
         }
         if (data[0] == 0xF2) {
@@ -2597,8 +2601,6 @@ class WifiConfigCallbacks : public NimBLECharacteristicCallbacks {
         char pass[65] = {0};
         if (passLen > 0) memcpy(pass, data + 2 + ssidLen, passLen);
         wifiOtaSaveCreds(ssid, pass);
-        wifiStaSetEnabled(true);
-        wifiStaConnectAsync();
     }
 
     void onRead(NimBLECharacteristic* chr) override {
@@ -3869,6 +3871,18 @@ void bleGattNotifyNodeFilters(const char* id, uint8_t seq, uint8_t page, uint8_t
     notifyChrExact(chrSystemControl, frame, 6u + len);
 }
 
+static void meshGpsFrameNotify(const uint8_t* frame, size_t len, void*) {
+    notifyChrExact(chrSystemControl, frame, len);
+}
+
+static void meshNotifyNodeGps(size_t limit) {
+    static MeshNodeGps rows[MESH_GPS_SLOTS];
+    static MeshGpsPager pager = {};
+    if (chrSystemControl == nullptr) return;
+    size_t n = meshGetNodeGps(rows, MESH_GPS_SLOTS, MESH_GPS_TTL_MS);
+    meshGpsSendPages(&pager, rows, n, limit, millis(), meshGpsFrameNotify, nullptr);
+}
+
 #define MESH_TLV_NEIGHBORS 0x03
 
 static size_t meshAppendNeighbors(uint8_t* buf, size_t off, size_t limit) {
@@ -3934,6 +3948,7 @@ void bleGattNotifyMeshStatus(void) {
         if (off < lim) off = meshAppendNodeDetail(buf, off, lim);
         if (off < lim) off = meshAppendNeighbors(buf, off, lim);
         if (off < lim) off = meshAppendEngineExt(buf, off, lim);
+        meshNotifyNodeGps(meshStatusLimit(MESH_GPS_FRAME_MAX));
     }
 #endif
 

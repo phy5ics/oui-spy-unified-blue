@@ -77,6 +77,16 @@ typedef MeshChannelStatus = ({int current, int state, int target, int epoch, Lis
 
 enum MeshChannelState { idle, confirming, switching, done, failed }
 
+typedef MeshNodeGps = ({
+  String id,
+  double latitude,
+  double longitude,
+  double altitudeM,
+  double accuracyM,
+  int satellites,
+  int ageS,
+});
+
 typedef MeshStatusData = ({
   bool enabled,
   int peerCount,
@@ -538,6 +548,8 @@ class BleProtocol {
 
   static const sysOpDeviceModel = 0x17;
 
+  static const sysOpNodeGps = 0x18;
+
   static ({String mac, String model})? decodeDeviceModel(List<int> d) {
     if (d.length < 9 || d[0] != sysOpDeviceModel) return null;
     final n = d[7];
@@ -665,6 +677,30 @@ class BleProtocol {
       signal: signal,
       channel: channel,
     );
+  }
+
+  static List<MeshNodeGps>? decodeNodeGpsFrame(List<int> d) {
+    const header = 3;
+    const entry = 16;
+    if (d.length < header || d[0] != sysOpNodeGps || d[1] >= d[2] || (d.length - header) % entry != 0) return null;
+    final b = Uint8List.fromList(d);
+    final v = ByteData.sublistView(b);
+    final out = <MeshNodeGps>[];
+    for (var o = header; o + entry <= b.length; o += entry) {
+      final lat = v.getInt32(o + 2, Endian.little) / 1e7;
+      final lon = v.getInt32(o + 6, Endian.little) / 1e7;
+      if (lat.abs() > 90 || lon.abs() > 180 || (lat == 0 && lon == 0)) continue;
+      out.add((
+        id: _nodeIdFromBytes(b, o),
+        latitude: lat,
+        longitude: lon,
+        altitudeM: v.getInt16(o + 10, Endian.little).toDouble(),
+        accuracyM: v.getUint16(o + 12, Endian.little) / 10.0,
+        satellites: b[o + 14],
+        ageS: b[o + 15] * 10,
+      ));
+    }
+    return out;
   }
 
   static MeshChannelStatus? _decodeChannel(Uint8List b, int at, int len) {

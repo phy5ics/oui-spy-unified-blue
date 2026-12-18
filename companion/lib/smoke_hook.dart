@@ -242,9 +242,33 @@ void _showDemoMesh(ProviderContainer container) {
       ],
       channel: (current: 1, state: 0, target: 1, epoch: 0, rows: const <MeshChannelRow>[]),
   );
+  final gpsFrame = smokeNodeGpsFrame(here?.latitude ?? 51.4779, here?.longitude ?? -0.0015);
   ble.showDemoMeshStatus(status);
-  Timer.periodic(const Duration(seconds: 3), (_) => ble.showDemoMeshStatus(status));
+  ble.injectSystemNotify(gpsFrame);
+  Timer.periodic(const Duration(seconds: 3), (_) {
+    ble.showDemoMeshStatus(status);
+    ble.injectSystemNotify(gpsFrame);
+  });
 }
+
+List<int> smokeNodeGpsEntry(String id, double lat, double lon, {int altM = 0, int accDm = 0, int sats = 0, int age10 = 0}) {
+  final b = ByteData(16)
+    ..setUint8(0, int.parse(id.substring(0, 2), radix: 16))
+    ..setUint8(1, int.parse(id.substring(2, 4), radix: 16))
+    ..setInt32(2, (lat * 1e7).round(), Endian.little)
+    ..setInt32(6, (lon * 1e7).round(), Endian.little)
+    ..setInt16(10, altM, Endian.little)
+    ..setUint16(12, accDm, Endian.little)
+    ..setUint8(14, sats)
+    ..setUint8(15, age10);
+  return b.buffer.asUint8List();
+}
+
+List<int> smokeNodeGpsFrame(double lat, double lon) => [
+      BleProtocol.sysOpNodeGps, 0, 1,
+      ...smokeNodeGpsEntry('A1B2', lat + 0.0012, lon + 0.0009, altM: 31, accDm: 25, sats: 11),
+      ...smokeNodeGpsEntry('C3D4', lat - 0.0008, lon + 0.0015, altM: 28, accDm: 40, sats: 8, age10: 1),
+    ];
 
 List<Override> smokeOverrides() => _enabled
     ? [meshFirmwareProvider.overrideWith((ref) => MeshFirmwareController(_DemoMeshFwLink()))]

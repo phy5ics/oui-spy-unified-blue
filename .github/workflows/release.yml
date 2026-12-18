@@ -127,7 +127,13 @@ jobs:
         run: pio run -e ${{ matrix.env }}
 
       - name: Package firmware
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
         run: |
+          if [ -z "$OTA_SIGNING_KEY" ]; then
+            echo "::error::repository secret OTA_SIGNING_KEY is not set; boards and the app refuse unsigned firmware"
+            exit 1
+          fi
           VERSION="${GITHUB_REF_NAME:-dev}"
           ROLE="${{ matrix.role }}"
           BOARD="${{ matrix.board }}"
@@ -135,6 +141,11 @@ jobs:
           STEM="oui-spy-${ROLE}-${BOARD}-${VERSION}"
           mkdir -p dist
           cp ".pio/build/${ENV}/firmware.bin"   "dist/${STEM}.bin"
+          KEY="${RUNNER_TEMP}/ota_signing_key.pem"
+          (umask 077 && printf '%s\n' "$OTA_SIGNING_KEY" > "$KEY")
+          python3 sign_ota.py sign --key "$KEY" "dist/${STEM}.bin"
+          rm -f "$KEY"
+          python3 sign_ota.py verify "dist/${STEM}.bin"
           cp ".pio/build/${ENV}/bootloader.bin" "dist/${STEM}-bootloader.bin"
           cp ".pio/build/${ENV}/partitions.bin" "dist/${STEM}-partitions.bin"
           BOOT_APP0=$(find ~/.platformio -name "boot_app0.bin" -path "*/partitions/*" | head -1)
@@ -232,6 +243,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -242,6 +254,8 @@ jobs:
       - name: Read changelog from RELEASE_NOTES.md
         id: notes
         run: |
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          echo "prev=${PREV}" >> "$GITHUB_OUTPUT"
           {
             echo 'changelog<<RELEASE_NOTES_EOF'
             tail -n +3 notes/RELEASE_NOTES.md
@@ -254,16 +268,10 @@ jobs:
           draft: true
           generate_release_notes: false
           body: |
-            ## OUI-SPY ${{ github.ref_name }}
-
             > [!NOTE]
-            > Early beta — file bugs in Issues.
-
-            ### What's new since v0.6.1
+            > Beta — file bugs in Issues.
 
             ${{ steps.notes.outputs.changelog }}
-
-            Flash the manager and every node together; the mesh record format changed.
 
             ### Firmware
 
@@ -285,9 +293,7 @@ jobs:
             | XIAO ESP32-C3 | mgr  | `oui-spy-mgr-xiao_c3-${{ github.ref_name }}.bin` | `oui-spy-mgr-xiao_c3-${{ github.ref_name }}-usb.tar.gz` |
             | XIAO ESP32-C5 | mgr  | `oui-spy-mgr-xiao_c5-${{ github.ref_name }}.bin` | `oui-spy-mgr-xiao_c5-${{ github.ref_name }}-usb.tar.gz` |
 
-            First-time flash on bare board: extract `*-usb.tar.gz` and use webflasher or esptool.
-
-            - Web flasher: https://lukeswitz.github.io/oui-spy-unified-blue/
+            First-time flash on bare board: extract `*-usb.tar.gz` and use esptool or use the [web flasher](https://lukeswitz.github.io/oui-spy-unified-blue).
 
             ### Companion App
 
@@ -295,8 +301,8 @@ jobs:
 
             | Platform | File | Instructions |
             |----------|------|--------------|
-            | **Android** | `oui-spy-${{ github.ref_name }}.apk` | Download signed APK, tap to install. |
-            | **macOS** | `oui-spy-macos-${{ github.ref_name }}.zip` | Extract, move `.app` to Applications, run. Signed with Developer ID, not notarized; see below. |
+            | **Android** | [oui-spy-${{ github.ref_name }}.apk](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/oui-spy-${{ github.ref_name }}.apk) | Download signed APK, tap to install. |
+            | **macOS** | [oui-spy-macos-${{ github.ref_name }}.zip](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/oui-spy-macos-${{ github.ref_name }}.zip) | Extract, move `.app` to Applications, run. Signed with Developer ID, not notarized; see below. |
             | **iOS** | [TestFlight](https://testflight.apple.com/join/5RCKgnJ2) | Join beta via TestFlight. |
 
             #### First launch on macOS
@@ -312,7 +318,7 @@ jobs:
             - GPS/Location for wardriving
             - The DeFlock layer is off by default. Turning it on sends the map viewport bounding box to a public Overpass mirror (overpass-api.de, falling back to overpass.private.coffee), which discloses the area you are looking at. Detections never leave the phone.
 
-            **Full Changelog**: https://github.com/lukeswitz/oui-spy-unified-blue/compare/v0.6.1...${{ github.ref_name }}
+            **Full Changelog**: ${{ github.server_url }}/${{ github.repository }}/compare/${{ steps.notes.outputs.prev }}...${{ github.ref_name }}
           files: |
             artifacts/**/*.bin
             artifacts/**/*.tar.gz
